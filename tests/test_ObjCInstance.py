@@ -412,8 +412,8 @@ def test_polymorphic_constructor():
 
 def test_void_pointer():
     """A c_void_p is cast before it is wrapped."""
-    raw = c_void_p(NSObject.alloc().init().ptr.value)
-    assert isinstance(ObjCInstance(raw), ObjCInstance)
+    obj = NSObject.alloc().init()
+    assert ObjCInstance(c_void_p(obj.ptr.value)) is obj
 
 
 def test_class_pointer_uncached():
