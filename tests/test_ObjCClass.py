@@ -555,9 +555,12 @@ def test_type_map():
     assert type_for_objcclass(Mapped) is PyMapped
     assert get_type_for_objcclass_map()[Mapped.ptr.value] is PyMapped
     unregister_type_for_objcclass(Mapped)
+    assert Mapped.ptr.value not in get_type_for_objcclass_map()
 
     register_type_for_objcclass(PyMapped, Mapped.ptr)
+    assert get_type_for_objcclass_map()[Mapped.ptr.value] is PyMapped
     unregister_type_for_objcclass(Mapped.ptr)
+    assert Mapped.ptr.value not in get_type_for_objcclass_map()
 
 
 def test_class_errors(monkeypatch):
