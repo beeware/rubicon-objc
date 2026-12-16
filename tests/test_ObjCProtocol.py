@@ -377,12 +377,20 @@ def test_protocol_members():
                 pass
 
 
-def test_protocol_errors(monkeypatch):
-    """ObjCProtocol rejects bad arguments and failed allocation."""
+def test_protocol_arguments_given_together():
+    """ObjCProtocol requires both bases and namespace arguments."""
     with pytest.raises(TypeError, match="arguments 2 and 3"):
         ObjCProtocol("NSObject", (), None)
+
+
+def test_protocol_nil_pointer():
+    """ObjCProtocol rejects a nil pointer."""
     with pytest.raises(ValueError, match="nil pointer"):
         ObjCProtocol(c_void_p(0))
+
+
+def test_protocol_duplicate_name():
+    """ObjCProtocol rejects a name that already exists."""
 
     class Existing(NSObjectProtocol):
         pass
@@ -392,9 +400,15 @@ def test_protocol_errors(monkeypatch):
         class Existing(NSObjectProtocol):
             pass
 
+
+def test_protocol_bases_must_be_protocols():
+    """ObjCProtocol can only extend other protocols."""
     with pytest.raises(TypeError, match="can only extend"):
         ObjCProtocol("ExtendsObject", (object(),), {})
 
+
+def test_protocol_allocation_failure(monkeypatch):
+    """ObjCProtocol reports a failed protocol allocation."""
     monkeypatch.setattr(libobjc, "objc_allocateProtocol", lambda name: None)
     with pytest.raises(RuntimeError, match="Protocol allocation failed"):
 
