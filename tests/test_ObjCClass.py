@@ -605,8 +605,18 @@ def test_class_errors(monkeypatch):
             pass
 
 
-def test_method_cache():
-    """A trailing underscore is not a property, and methods load once."""
-    assert NSObject._cache_property_methods("description_") is None
+def test_trailing_underscore_attribute():
+    """An attribute ending with an underscore is stored and retrieved as a Python
+    attribute, rather than being treated as an Objective-C property or method."""
+    obj = NSObject.alloc().init()
+    obj.extra_ = 42
+    assert obj.extra_ == 42
+
+
+def test_methods_load_once():
+    """A class's method list is loaded at most once."""
+    obj = NSObject.alloc().init()
+    assert obj.description is not None
+
     with pytest.raises(RuntimeError, match="_load_methods"):
         NSObject._load_methods()
