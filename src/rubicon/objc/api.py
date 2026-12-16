@@ -591,7 +591,10 @@ class objc_property:
             if not isinstance(value, (Structure, Union)):
                 try:
                     value = value.value
-                except AttributeError:
+                except AttributeError:  # pragma: no cover
+                    # Defensive branch: ctypes types without a .value (e.g.
+                    # pointers) cannot be returned from a callback, so real
+                    # property types cannot reach this.
                     pass
 
             if self.weak and self._is_py_object:

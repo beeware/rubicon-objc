@@ -22,7 +22,6 @@ from rubicon.objc import (
     objc_method,
     objc_property,
 )
-from rubicon.objc import api as api_module
 from rubicon.objc.api import (
     get_type_for_objcclass_map,
     register_type_for_objcclass,
@@ -518,28 +517,17 @@ def test_property_forcing():
     )
 
 
-def test_property_edges(monkeypatch):
-    """A property without .value is unchanged, and the same object is not reset."""
+def test_property_set_same_object():
+    """Assigning the same object to a property keeps the same stored object."""
 
     class Holder(NSObject):
-        token = objc_property(c_int)
         item = objc_property()
 
-    real_get_ivar = api_module.get_ivar
-
-    def get_ivar(obj, name, weak=False):
-        if name == "_token":
-            return 0
-        return real_get_ivar(obj, name, weak=weak)
-
-    monkeypatch.setattr(api_module, "get_ivar", get_ivar)
     obj = Holder.alloc().init()
-    assert obj.token == 0
-
     item = NSObject.alloc().init()
     obj.item = item
     obj.item = item
-    assert obj.item.ptr.value == item.ptr.value
+    assert obj.item is item
 
 
 def test_type_map():
