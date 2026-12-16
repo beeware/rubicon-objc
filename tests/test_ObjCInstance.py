@@ -438,8 +438,8 @@ def test_del_during_shutdown():
         api_module.send_message = original
 
 
-def test_debug_description_and_dict_attr():
-    """str falls back to debugDescription, and dict attributes can be deleted."""
+def test_debug_description_fallback():
+    """str falls back to debugDescription when description is nil."""
 
     class NoDescription(NSObject):
         @objc_method
@@ -452,9 +452,13 @@ def test_debug_description_and_dict_attr():
 
     assert str(NoDescription.alloc().init()) == "debug-text"
 
+
+def test_dict_attribute_deletion():
+    """Attributes in __dict__ can be deleted; missing ones raise AttributeError."""
     obj = NSObject.alloc().init()
     super(ObjCInstance, type(obj)).__setattr__(obj, "extra", 1)
     del obj.extra
+    assert "extra" not in obj.__dict__
     with pytest.raises(AttributeError):
         del obj.missing_attr
 
