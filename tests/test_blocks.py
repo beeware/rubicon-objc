@@ -273,12 +273,20 @@ def test_objc_block():
     assert "has_helpers" in repr(ObjCBlock(helper.block, c_int, c_int))
 
 
-def test_block():
-    """Block rejects bad callables and tracks copies."""
+def test_block_requires_callable():
+    """Block rejects non-callable objects."""
     with pytest.raises(TypeError, match="must be callable"):
         Block(object())
+
+
+def test_block_requires_restype():
+    """Block rejects a NOTHING restype."""
     with pytest.raises(ValueError, match="without a restype"):
         Block(lambda value: value, api_module.NOTHING, c_int)
+
+
+def test_block_requires_signature_information():
+    """Block rejects callables whose signature cannot be inspected."""
 
     class Uninspectable:
         def __call__(self):
@@ -291,6 +299,9 @@ def test_block():
     with pytest.raises(ValueError, match="signature information"):
         Block(Uninspectable())
 
+
+def test_block_copy_and_dispose_helpers():
+    """Block tracks copies and removes them when disposed."""
     block = Block(lambda value: value, c_int, c_int)
     block.copy_helper(1, 2)
     assert Block._keep_alive_blocks_[1] is block
