@@ -368,11 +368,18 @@ def test_get_method_family(method_name, method_family):
 
 
 def test_convert_args_disabled():
-    """convert_args=False forwards arguments unchanged."""
+    """convert_args=False skips argument conversion."""
+
+    class MyEnum(Enum):
+        value1 = 41
+
     example = ObjCClass("Example").alloc().init()
-    method = example.objc_class._cache_method("mutateIntFieldWithValue:")
-    method(example, 41, convert_args=False)
-    assert example.accessIntField() == 41
+    example.mutateIntFieldWithValue_(MyEnum.value1)
+    assert example.accessIntField() == MyEnum.value1.value
+
+    with pytest.raises(ArgumentError):
+        example.mutateIntFieldWithValue_(MyEnum.value1, convert_args=False)
+    assert example.accessIntField() == MyEnum.value1.value
 
 
 def test_bound_method_class():
