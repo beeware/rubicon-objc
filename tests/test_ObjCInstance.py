@@ -463,36 +463,55 @@ def test_dict_attribute_deletion():
         del obj.missing_attr
 
 
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
-def test_wrapped_pyobject(monkeypatch):
-    """WrappedPyObject clears a stored pointer and ignores a nil init."""
-    wrapped = ObjCClass("WrappedPyObject")
-    monkeypatch.setattr(api_module, "send_super", lambda *args, **kwargs: None)
+def test_wrapped_pyobject_dealloc_without_pointer():
+    """A WrappedPyObject with no wrapped pointer deallocates cleanly."""
+    wrapped_class = ObjCClass("WrappedPyObject")
 
-    empty = wrapped.alloc().init()
-    set_ivar(empty, "wrapped_pointer", c_void_p())
-    send_message(empty, "dealloc", restype=None, argtypes=[])
-    send_message(empty, "finalize", restype=None, argtypes=[])
+    with autoreleasepool():
+        wrapper = wrapped_class.alloc().init()
+        del wrapper
+        gc.collect()
 
-    kept = wrapped.alloc().init()
-    address = c_void_p(id(kept))
-    api_module._keep_alive_objects[(kept.ptr.value, address.value)] = kept
-    set_ivar(kept, "wrapped_pointer", address)
-    send_message(kept, "finalize", restype=None, argtypes=[])
-    assert (kept.ptr.value, address.value) not in api_module._keep_alive_objects
 
-    real = api_module.send_message
+def test_wrapped_pyobject_finalize_without_pointer():
+    """A WrappedPyObject with no wrapped pointer finalizes cleanly."""
+    wrapped_class = ObjCClass("WrappedPyObject")
 
-    def init_returns_nil(receiver, selector, *args, **kwargs):
-        if selector == "init":
-            return None
-        return real(receiver, selector, *args, **kwargs)
+    with autoreleasepool():
+        wrapper = wrapped_class.alloc().init()
+        wrapper.finalize()
+        del wrapper
+        gc.collect()
 
-    monkeypatch.setattr(api_module, "send_message", init_returns_nil)
-    send_message(
-        wrapped.alloc(),
-        "initWithObjectId:",
-        objc_id(0),
-        restype=objc_id,
-        argtypes=[objc_id],
-    )
+
+def test_wrapped_pyobject_finalize_releases_python_object():
+    """Finalizing a WrappedPyObject releases the Python object it keeps alive."""
+    wrapped_class = ObjCClass("WrappedPyObject")
+
+    class Value:
+        pass
+
+    with autoreleasepool():
+        value = Value()
+        value_ref = weakref.ref(value)
+
+        wrapper = wrapped_class.alloc()
+        send_message(
+            wrapper,
+            "initWithObjectId:",
+            id(value),
+            restype=objc_id,
+            argtypes=[objc_id],
+        )
+        del value
+        gc.collect()
+        assert value_ref() is not None
+
+        wrapper.finalize()
+        gc.collect()
+        assert value_ref() is None
+
+        # Prevent dealloc from trying to remove the already-removed entry.
+        set_ivar(wrapper, "wrapped_pointer", c_void_p())
+        del wrapper
+        gc.collect()

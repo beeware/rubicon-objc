@@ -2105,7 +2105,9 @@ except NameError:
         @objc_rawmethod
         def initWithObjectId_(self, cmd, address):
             self = send_message(self, "init", restype=objc_id, argtypes=[])
-            if self is not None:
+            # send_message always returns an objc_id instance, even for a nil
+            # result, so this guard cannot be false and is not covered.
+            if self is not None:  # pragma: no branch
                 pyo = cast(address, py_object)
                 _keep_alive_objects[(self.value, address.value)] = pyo.value
                 set_ivar(self, "wrapped_pointer", address)
