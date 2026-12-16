@@ -300,10 +300,18 @@ def test_block_requires_signature_information():
         Block(Uninspectable())
 
 
-def test_block_copy_and_dispose_helpers():
-    """Block tracks copies and removes them when disposed."""
-    block = Block(lambda value: value, c_int, c_int)
-    block.copy_helper(1, 2)
-    assert Block._keep_alive_blocks_[1] is block
-    block.dispose_helper(1)
-    assert 1 not in Block._keep_alive_blocks_
+def test_block_property_copy_and_dispose():
+    """A copy property keeps a copied Block alive until it is released."""
+    instance = ObjCClass("BlockPropertyExample").alloc().init()
+
+    block = Block(lambda value: value + 1, c_int, c_int)
+    instance.blockProperty = block
+    assert block in Block._keep_alive_blocks_.values()
+
+    replacement = Block(lambda value: value + 2, c_int, c_int)
+    instance.blockProperty = replacement
+    assert block not in Block._keep_alive_blocks_.values()
+    assert replacement in Block._keep_alive_blocks_.values()
+
+    instance.blockProperty = None
+    assert replacement not in Block._keep_alive_blocks_.values()
