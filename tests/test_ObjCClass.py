@@ -3,7 +3,7 @@ from __future__ import annotations
 import functools
 import gc
 import weakref
-from ctypes import c_int
+from ctypes import c_int, c_void_p
 
 import pytest
 
@@ -21,6 +21,12 @@ from rubicon.objc import (
     objc_ivar,
     objc_method,
     objc_property,
+)
+from rubicon.objc.api import (
+    get_type_for_objcclass_map,
+    register_type_for_objcclass,
+    type_for_objcclass,
+    unregister_type_for_objcclass,
 )
 from rubicon.objc.runtime import (
     autoreleasepool,
@@ -509,3 +515,96 @@ def test_property_forcing():
     assert not callable(NSBundle.mainBundle), (
         "NSBundle.mainBundle should not be a method"
     )
+
+
+def test_property_set_same_object():
+    """Assigning the same object to a property keeps the same stored object."""
+
+    class Holder(NSObject):
+        item = objc_property()
+
+    obj = Holder.alloc().init()
+    item = NSObject.alloc().init()
+    obj.item = item
+    obj.item = item
+    assert obj.item is item
+
+
+def test_type_map():
+    """The class map accepts an ObjCClass or a raw pointer."""
+
+    class Mapped(NSObject):
+        pass
+
+    class PyMapped(ObjCInstance):
+        pass
+
+    register_type_for_objcclass(PyMapped, Mapped)
+    assert type_for_objcclass(Mapped) is PyMapped
+    assert get_type_for_objcclass_map()[Mapped.ptr.value] is PyMapped
+    unregister_type_for_objcclass(Mapped)
+    assert Mapped.ptr.value not in get_type_for_objcclass_map()
+
+    register_type_for_objcclass(PyMapped, Mapped.ptr)
+    assert get_type_for_objcclass_map()[Mapped.ptr.value] is PyMapped
+    unregister_type_for_objcclass(Mapped.ptr)
+    assert Mapped.ptr.value not in get_type_for_objcclass_map()
+
+
+def test_class_errors(monkeypatch):
+    """ObjCClass rejects bad arguments and failed runtime calls."""
+    with pytest.raises(ValueError, match="nil pointer"):
+        ObjCClass(c_void_p(0))
+    with pytest.raises(ValueError, match="exactly one base class"):
+
+        class TwoBases(NSObject, NSObject):
+            pass
+
+    class NotObjC:
+        pass
+
+    with pytest.raises(TypeError, match="must be an ObjCClass"):
+
+        class PlainBase(NotObjC, metaclass=ObjCClass):
+            pass
+
+    with pytest.raises(TypeError, match="ObjCProtocol"):
+
+        class BadProto(NSObject, protocols=[object()]):
+            pass
+
+    with pytest.raises(TypeError, match="arguments 2 and 3"):
+        ObjCClass("NSObject", (NSObject,), None)
+    with pytest.raises(ValueError, match="protocols kwarg"):
+        ObjCClass("NSObject", protocols=[NSObjectProtocol])
+
+    monkeypatch.setattr(libobjc, "objc_allocateClassPair", lambda *args: None)
+    with pytest.raises(RuntimeError, match="Class pair allocation failed"):
+
+        class AllocFails(NSObject):
+            pass
+
+    monkeypatch.undo()
+
+    monkeypatch.setattr(libobjc, "class_addProtocol", lambda *args: False)
+    with pytest.raises(RuntimeError, match="Failed to adopt protocol"):
+
+        class AdoptFails(NSObject, protocols=[NSObjectProtocol]):
+            pass
+
+
+def test_trailing_underscore_attribute():
+    """An attribute ending with an underscore is stored and retrieved as a Python
+    attribute, rather than being treated as an Objective-C property or method."""
+    obj = NSObject.alloc().init()
+    obj.extra_ = 42
+    assert obj.extra_ == 42
+
+
+def test_methods_load_once():
+    """A class's method list is loaded at most once."""
+    obj = NSObject.alloc().init()
+    assert obj.description is not None
+
+    with pytest.raises(RuntimeError, match="_load_methods"):
+        NSObject._load_methods()
