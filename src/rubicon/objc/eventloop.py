@@ -163,9 +163,6 @@ libcf.CFRunLoopGetCurrent.argtypes = []
 libcf.CFRunLoopRemoveSource.restype = None
 libcf.CFRunLoopRemoveSource.argtypes = [CFRunLoopRef, CFRunLoopSourceRef, CFRunLoopMode]
 
-libcf.CFRunLoopRemoveTimer.restype = None
-libcf.CFRunLoopRemoveTimer.argtypes = [CFRunLoopRef, CFRunLoopTimerRef, CFRunLoopMode]
-
 libcf.CFRunLoopRun.restype = None
 libcf.CFRunLoopRun.argtypes = []
 
@@ -182,6 +179,9 @@ libcf.CFRunLoopTimerCreate.argtypes = [
     CFRunLoopTimerCallBack,
     POINTER(CFRunLoopTimerContext),
 ]
+
+libcf.CFRunLoopTimerInvalidate.restype = None
+libcf.CFRunLoopTimerInvalidate.argtypes = [CFRunLoopTimerRef]
 
 libcf.CFSocketCreateRunLoopSource.restype = CFRunLoopSourceRef
 libcf.CFSocketCreateRunLoopSource.argtypes = [CFAllocatorRef, CFSocketRef, CFIndex]
@@ -214,12 +214,24 @@ libcf.CFSocketSetSocketFlags.argtypes = [CFSocketRef, CFOptionFlags]
 
 
 class CFTimerHandle(events.TimerHandle):
+    """An asyncio timer owning the reference returned by CFRunLoopTimerCreate."""
+
+    def _release_timer(self):
+        timer = self._timer
+        if timer is not None:
+            self._timer = None
+            # Invalidation removes the run loop's reference; CFRelease drops ours.
+            libcf.CFRunLoopTimerInvalidate(timer)
+            libcf.CFRelease(timer)
+        self._loop._timers.discard(self)
+
     def _cf_timer_callback(self, callback, args):
         # Create a CF-compatible callback for a timer event
         def cf_timer_callback(cftimer, extra):
-            callback(*args)
-            # Deregister the callback after it has been performed.
-            self._loop._timers.discard(self)
+            try:
+                callback(*args)
+            finally:
+                self._release_timer()
 
         return CFRunLoopTimerCallBack(cf_timer_callback)
 
@@ -256,10 +268,7 @@ class CFTimerHandle(events.TimerHandle):
     def cancel(self):
         """Cancel the Timer handle."""
         super().cancel()
-        libcf.CFRunLoopRemoveTimer(
-            self._loop._cfrunloop, self._timer, kCFRunLoopCommonModes
-        )
-        self._loop._timers.discard(self)
+        self._release_timer()
 
 
 class CFSocketHandle(events.Handle):
