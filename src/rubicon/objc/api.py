@@ -589,13 +589,7 @@ class objc_property:
             # attribute and is not a structure or union, assume that it is a
             # primitive and unbox it.
             if not isinstance(value, (Structure, Union)):
-                try:
-                    value = value.value
-                except AttributeError:  # pragma: no cover
-                    # Defensive branch: ctypes types without a .value (e.g.
-                    # pointers) cannot be returned from a callback, so real
-                    # property types cannot reach this.
-                    pass
+                value = value.value
 
             if self.weak and self._is_py_object:
                 # Unpack the Python weakref.
@@ -2105,12 +2099,9 @@ except NameError:
         @objc_rawmethod
         def initWithObjectId_(self, cmd, address):
             self = send_message(self, "init", restype=objc_id, argtypes=[])
-            # send_message always returns an objc_id instance, even for a nil
-            # result, so this guard cannot be false and is not covered.
-            if self is not None:  # pragma: no branch
-                pyo = cast(address, py_object)
-                _keep_alive_objects[(self.value, address.value)] = pyo.value
-                set_ivar(self, "wrapped_pointer", address)
+            pyo = cast(address, py_object)
+            _keep_alive_objects[(self.value, address.value)] = pyo.value
+            set_ivar(self, "wrapped_pointer", address)
             return self.value
 
         @objc_rawmethod
