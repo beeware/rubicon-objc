@@ -86,6 +86,8 @@ extern NSString *const SomeGlobalStringConstant;
 
 -(NSNumber *) theAnswer;
 -(NSNumber *) twopi;
++(NSNumber *) customBoolNumber;
++(NSNumber *) unsupportedNumber;
 
 -(float) areaOfSquare: (float) size;
 -(double) areaOfCircle: (double) diameter;

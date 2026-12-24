@@ -24,7 +24,6 @@ from rubicon.objc import (
 )
 from rubicon.objc.api import (
     NSData,
-    NSDecimalNumber,
     NSNumber,
     ObjCBoundMethod,
     get_method_family,
@@ -410,55 +409,54 @@ def test_classmethod_results():
     assert Returns.makePtr().value == 5
 
 
-def _retag(number, encoding, **values):
-    class Tagged(type(number)):
-        @property
-        def objCType(self):
-            return self._encoding
-
-        def isKindOfClass(self, other):
-            if other == NSDecimalNumber:
-                return False
-            return other == NSNumber
-
-        @property
-        def boolValue(self):
-            return self._values.get("bool")
-
-        @property
-        def unsignedLongLongValue(self):
-            return self._values.get("unsigned")
-
-    object.__setattr__(number, "__class__", Tagged)
-    object.__setattr__(number, "_encoding", encoding)
-    object.__setattr__(number, "_values", values)
-    return number
-
-
-def test_py_from_ns():
-    """py_from_ns converts pointers, scalars, data, and rejects unknown numbers."""
+def test_py_from_ns_passthrough():
+    """py_from_ns passes through Python values and wraps raw pointers."""
     assert py_from_ns("plain") == "plain"
     assert isinstance(py_from_ns(NSObject.alloc().init().ptr), ObjCInstance)
 
-    boolean = _retag(NSNumber.numberWithLong_(1), b"B", bool=True)
-    assert py_from_ns(boolean) is True
-    unsigned = _retag(NSNumber.numberWithLong_(1), b"Q", unsigned=7)
-    assert py_from_ns(unsigned) == 7
+
+def test_py_from_ns_unsigned_number():
+    """py_from_ns converts unsigned NSNumber values without overflow."""
+    number = NSNumber.numberWithUnsignedLongLong_(2**64 - 1)
+    assert py_from_ns(number) == 2**64 - 1
+
+
+def test_py_from_ns_bool_number():
+    """py_from_ns converts a B-encoded NSNumber using boolValue."""
+    assert py_from_ns(ObjCClass("Example").customBoolNumber()) is True
+
+
+def test_py_from_ns_unsupported_number():
+    """py_from_ns rejects NSNumber objects with an unsupported type."""
+    with pytest.raises(TypeError, match="unsupported type"):
+        py_from_ns(ObjCClass("Example").unsupportedNumber())
+
+
+def test_py_from_ns_data():
+    """py_from_ns converts NSData to bytes."""
     assert py_from_ns(NSData.dataWithBytes(b"ab", length=2)) == b"ab"
 
-    odd = _retag(NSNumber.numberWithLong_(1), b"?")
-    with pytest.raises(TypeError, match="unsupported type"):
-        py_from_ns(odd)
 
-
-def test_ns_from_py():
-    """ns_from_py accepts enums, bytes, and floats, and rejects other types."""
+def test_ns_from_py_enum():
+    """ns_from_py converts enum members to their underlying values."""
 
     class Color(Enum):
         RED = "red"
 
     assert str(ns_from_py(Color.RED)) == "red"
+
+
+def test_ns_from_py_bytes():
+    """ns_from_py converts bytes to NSData."""
     assert py_from_ns(ns_from_py(b"xyz")) == b"xyz"
+
+
+def test_ns_from_py_float():
+    """ns_from_py converts floats to NSNumber."""
     assert py_from_ns(ns_from_py(1.25)) == pytest.approx(1.25)
+
+
+def test_ns_from_py_unsupported():
+    """ns_from_py rejects unsupported Python objects."""
     with pytest.raises(TypeError, match="Don't know how to convert"):
         ns_from_py(object())
