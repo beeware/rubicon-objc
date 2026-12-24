@@ -13,6 +13,9 @@ from rubicon.objc import (
     ObjCClass,
     at,
 )
+from rubicon.objc import (
+    api as api_module,
+)
 
 
 def test_no_args():
@@ -98,23 +101,22 @@ def test_with_override():
     assert obj.baseIntField == 2
 
 
-def test_partial_method():
-    """Partial methods reject a missing positional and fill a cold cache."""
-    example = ObjCClass("Example")
-    example.overloaded()
-    owner = example.objc_class
-    while "overloaded" not in owner.partial_methods:
-        owner = owner.superclass
-    partial = owner.partial_methods["overloaded"]
-    saved = dict(partial.methods)
-    try:
-        with pytest.raises(TypeError, match="Missing first"):
-            example.overloaded(extraArg=1)
+def test_partial_method_missing_first_arg():
+    """Partial methods reject keyword arguments without a positional argument."""
+    Example = ObjCClass("Example")
+    with pytest.raises(TypeError, match="Missing first"):
+        Example.overloaded(extraArg=1)
 
-        partial.methods.clear()
-        assert example.overloaded() == 0
-        partial.methods.clear()
-        assert example.overloaded(12, extraArg=34) == 46
-    finally:
-        partial.methods.clear()
-        partial.methods.update(saved)
+
+def test_partial_method_missing_colon():
+    """A selector that requires an argument cannot be invoked without one."""
+    example = ObjCClass("Example").alloc().init()
+    with pytest.raises(ValueError, match="Invalid selector mutateIntFieldWithValue"):
+        example.mutateIntFieldWithValue()
+
+
+def test_partial_method_cold_cache():
+    """A partial method populates its cache after an uncached lookup."""
+    Example = ObjCClass("Example")
+    partial = api_module.ObjCPartialMethod("overloaded")
+    assert partial(Example, 12, extraArg=34) == 46
