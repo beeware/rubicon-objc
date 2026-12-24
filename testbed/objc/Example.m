@@ -3,6 +3,35 @@
 #import <stdio.h>
 #import <objc/runtime.h>
 
+@interface CustomBoolNumber : NSNumber
+@end
+
+@implementation CustomBoolNumber
+
+- (const char *)objCType
+{
+    return "B";
+}
+
+- (BOOL)boolValue
+{
+    return YES;
+}
+
+@end
+
+@interface UnsupportedNumber : NSNumber
+@end
+
+@implementation UnsupportedNumber
+
+- (const char *)objCType
+{
+    return "?";
+}
+
+@end
+
 NSString *const SomeGlobalStringConstant = @"Some global string constant";
 
 @implementation Example
@@ -195,6 +224,16 @@ static int _staticIntField = 11;
 }
 
 /* NSNumber return value */
++(NSNumber *) customBoolNumber
+{
+    return [[CustomBoolNumber alloc] init];
+}
+
++(NSNumber *) unsupportedNumber
+{
+    return [[UnsupportedNumber alloc] init];
+}
+
 -(NSNumber *) theAnswer
 {
     return [NSNumber numberWithInt:42];

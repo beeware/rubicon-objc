@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from ctypes import c_int
+import uuid
+from ctypes import c_int, c_void_p
 
 import pytest
 
@@ -14,8 +15,10 @@ from rubicon.objc import (
     ObjCProtocol,
     at,
     objc_classmethod,
+    objc_ivar,
     objc_method,
     objc_property,
+    objc_rawmethod,
     py_from_ns,
     send_super,
 )
@@ -358,3 +361,66 @@ def test_interface_return_struct():
     outSize = obj.testThing(15)
     assert outSize.width == 5
     assert outSize.height == 45
+
+
+def test_protocol_cannot_declare_ivar():
+    """Protocols cannot declare ivars."""
+    with pytest.raises(TypeError, match="cannot have ivars"):
+
+        class HasIvar(NSObjectProtocol):
+            slot = objc_ivar(c_int)
+
+
+def test_protocol_cannot_declare_raw_method():
+    """Protocols cannot declare raw methods."""
+    with pytest.raises(TypeError, match="objc_rawmethod"):
+
+        class HasRaw(NSObjectProtocol):
+            @objc_rawmethod
+            def raw(self, cmd) -> None:
+                pass
+
+
+def test_protocol_arguments_given_together():
+    """ObjCProtocol requires both bases and namespace arguments."""
+    with pytest.raises(TypeError, match="arguments 2 and 3"):
+        ObjCProtocol("NSObject", (), None)
+
+
+def test_protocol_nil_pointer():
+    """ObjCProtocol rejects a nil pointer."""
+    with pytest.raises(ValueError, match="nil pointer"):
+        ObjCProtocol(c_void_p(0))
+
+
+def test_protocol_duplicate_name():
+    """ObjCProtocol rejects a name that already exists."""
+
+    class Existing(NSObjectProtocol):
+        pass
+
+    with pytest.raises(RuntimeError, match="already exists"):
+
+        class Existing(NSObjectProtocol):
+            pass
+
+
+def test_protocol_bases_must_be_protocols():
+    """ObjCProtocol can only extend other protocols."""
+    with pytest.raises(TypeError, match="can only extend"):
+        ObjCProtocol("ExtendsObject", (object(),), {})
+
+
+def test_protocol_allocation_failure():
+    """ObjCProtocol reports a failed protocol allocation."""
+    name = f"RubiconProtocolAllocRace_{uuid.uuid4().hex}"
+    encoded_name = name.encode()
+
+    class RegisteringBases:
+        def __iter__(self):
+            protocol_ptr = libobjc.objc_allocateProtocol(encoded_name)
+            libobjc.objc_registerProtocol(protocol_ptr)
+            return iter(())
+
+    with pytest.raises(RuntimeError, match="Protocol allocation failed"):
+        ObjCProtocol(name, RegisteringBases(), {})
