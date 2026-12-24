@@ -40,3 +40,7 @@ typedef struct
 - (int (^)(int, int))roundTrip:(int (^)(int, int))blockArgument;
 - (int (^)(void))roundTripNoArgs:(int (^)(void))blockArgument;
 @end
+
+@interface NoSignatureBlockExample : NSObject
+- (id)noSignatureBlock;
+@end

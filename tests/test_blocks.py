@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-from ctypes import Structure, byref, c_float, c_int, c_void_p, cast, pointer
+import gc
+import weakref
+from ctypes import Structure, c_float, c_int, c_void_p
 
 import pytest
 
 from rubicon.objc import NSObject, ObjCBlock, ObjCClass, objc_method
 from rubicon.objc import api as api_module
-from rubicon.objc.api import AUTO, Block, ObjCBlockStruct
-from rubicon.objc.runtime import objc_block, objc_id
+from rubicon.objc.api import AUTO, Block
+from rubicon.objc.runtime import autoreleasepool, objc_block
 
 
 def test_block_property_ctypes():
@@ -259,18 +261,18 @@ def test_objc_block():
     with pytest.raises(ValueError, match="argtypes with restype AUTO"):
         ObjCBlock(block, AUTO, c_int)
 
-    descriptor_type = api_module.create_block_descriptor_struct(False, False)
-    descriptor = descriptor_type()
-    literal = ObjCBlockStruct()
-    literal.flags = 0
-    literal.descriptor = cast(byref(descriptor), c_void_p)
-    raw = cast(pointer(literal), objc_id)
-    with pytest.raises(ValueError, match="without signatures"):
-        ObjCBlock(raw)
-    assert "has_helpers" not in repr(ObjCBlock(raw, c_int))
-
     helper = Block(lambda value: value, c_int, c_int)
     assert "has_helpers" in repr(ObjCBlock(helper.block, c_int, c_int))
+
+
+def test_objc_block_without_signature():
+    """A block without a signature requires explicit types and has no helpers."""
+    block = ObjCClass("NoSignatureBlockExample").alloc().init().noSignatureBlock()
+    raw = block.ptr
+    with pytest.raises(ValueError, match="without signatures"):
+        ObjCBlock(raw)
+    assert "has_helpers" not in repr(ObjCBlock(raw, c_int, c_int))
+    assert ObjCBlock(raw, c_int, c_int)(41) == 42
 
 
 def test_block_requires_callable():
@@ -301,17 +303,39 @@ def test_block_requires_signature_information():
 
 
 def test_block_property_copy_and_dispose():
-    """A copy property keeps a copied Block alive until it is released."""
+    """A copy property keeps a Block and its closure alive until it is released."""
     instance = ObjCClass("BlockPropertyExample").alloc().init()
 
-    block = Block(lambda value: value + 1, c_int, c_int)
-    instance.blockProperty = block
-    assert block in Block._keep_alive_blocks_.values()
+    class Sentinel:
+        pass
 
-    replacement = Block(lambda value: value + 2, c_int, c_int)
+    def make_block(offset):
+        sentinel = Sentinel()
+        sentinel_ref = weakref.ref(sentinel)
+
+        def add(value, other):
+            assert sentinel is not None
+            return value + other + offset
+
+        return Block(add, c_int, c_int, c_int), sentinel_ref
+
+    with autoreleasepool():
+        block, old_ref = make_block(1)
+        instance.blockProperty = block
+        del block
+        gc.collect()
+        assert old_ref() is not None
+        assert ObjCBlock(instance.blockProperty, c_int, c_int, c_int)(1, 2) == 4
+
+    replacement, new_ref = make_block(2)
     instance.blockProperty = replacement
-    assert block not in Block._keep_alive_blocks_.values()
-    assert replacement in Block._keep_alive_blocks_.values()
+    del replacement
+    gc.collect()
+    assert old_ref() is None
+    assert new_ref() is not None
+    with autoreleasepool():
+        assert ObjCBlock(instance.blockProperty, c_int, c_int, c_int)(1, 2) == 5
 
     instance.blockProperty = None
-    assert replacement not in Block._keep_alive_blocks_.values()
+    gc.collect()
+    assert new_ref() is None
