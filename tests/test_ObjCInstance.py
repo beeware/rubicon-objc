@@ -418,13 +418,8 @@ def test_void_pointer():
 
 def test_class_pointer_uncached():
     """An uncached class pointer becomes an ObjCClass."""
-    class_ptr = libobjc.objc_getClass(b"NSObject")
-    cached = api_module.ObjCInstance._cached_objects.pop(class_ptr.value, None)
-    try:
-        assert isinstance(ObjCInstance(class_ptr), ObjCClass)
-    finally:
-        if cached is not None:
-            api_module.ObjCInstance._cached_objects[class_ptr.value] = cached
+    class_ptr = libobjc.objc_getClass(b"NSProxy")
+    assert isinstance(ObjCInstance(class_ptr), ObjCClass)
 
 
 def test_del_during_shutdown():
@@ -456,9 +451,9 @@ def test_debug_description_fallback():
 def test_dict_attribute_deletion():
     """Attributes in __dict__ can be deleted; missing ones raise AttributeError."""
     obj = NSObject.alloc().init()
-    super(ObjCInstance, type(obj)).__setattr__(obj, "extra", 1)
-    del obj.extra
-    assert "extra" not in obj.__dict__
+    assert "ptr" in obj.__dict__
+    del obj.ptr
+    assert "ptr" not in obj.__dict__
     with pytest.raises(AttributeError):
         del obj.missing_attr
 
