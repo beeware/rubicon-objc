@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from ctypes import c_int, c_void_p
 
 import pytest
@@ -362,13 +363,16 @@ def test_interface_return_struct():
     assert outSize.height == 45
 
 
-def test_protocol_members():
-    """Protocols cannot declare ivars or raw methods."""
+def test_protocol_cannot_declare_ivar():
+    """Protocols cannot declare ivars."""
     with pytest.raises(TypeError, match="cannot have ivars"):
 
         class HasIvar(NSObjectProtocol):
             slot = objc_ivar(c_int)
 
+
+def test_protocol_cannot_declare_raw_method():
+    """Protocols cannot declare raw methods."""
     with pytest.raises(TypeError, match="objc_rawmethod"):
 
         class HasRaw(NSObjectProtocol):
@@ -407,10 +411,16 @@ def test_protocol_bases_must_be_protocols():
         ObjCProtocol("ExtendsObject", (object(),), {})
 
 
-def test_protocol_allocation_failure(monkeypatch):
+def test_protocol_allocation_failure():
     """ObjCProtocol reports a failed protocol allocation."""
-    monkeypatch.setattr(libobjc, "objc_allocateProtocol", lambda name: None)
-    with pytest.raises(RuntimeError, match="Protocol allocation failed"):
+    name = f"RubiconProtocolAllocRace_{uuid.uuid4().hex}"
+    encoded_name = name.encode()
 
-        class AllocFails(NSObjectProtocol):
-            pass
+    class RegisteringBases:
+        def __iter__(self):
+            protocol_ptr = libobjc.objc_allocateProtocol(encoded_name)
+            libobjc.objc_registerProtocol(protocol_ptr)
+            return iter(())
+
+    with pytest.raises(RuntimeError, match="Protocol allocation failed"):
+        ObjCProtocol(name, RegisteringBases(), {})

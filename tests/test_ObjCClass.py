@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import functools
 import gc
+import uuid
 import weakref
 from ctypes import c_int, c_void_p
 
@@ -551,14 +552,22 @@ def test_type_map():
     assert Mapped.ptr.value not in get_type_for_objcclass_map()
 
 
-def test_class_errors(monkeypatch):
-    """ObjCClass rejects bad arguments and failed runtime calls."""
+def test_class_nil_pointer():
+    """ObjCClass rejects a nil pointer."""
     with pytest.raises(ValueError, match="nil pointer"):
         ObjCClass(c_void_p(0))
+
+
+def test_class_requires_one_base():
+    """ObjCClass requires exactly one base class."""
     with pytest.raises(ValueError, match="exactly one base class"):
 
         class TwoBases(NSObject, NSObject):
             pass
+
+
+def test_class_superclass_must_be_objcclass():
+    """ObjCClass requires its base class to be an ObjCClass."""
 
     class NotObjC:
         pass
@@ -568,28 +577,54 @@ def test_class_errors(monkeypatch):
         class PlainBase(NotObjC, metaclass=ObjCClass):
             pass
 
+
+def test_class_protocols_must_be_objcprotocol():
+    """ObjCClass requires all protocols to be ObjCProtocol objects."""
     with pytest.raises(TypeError, match="ObjCProtocol"):
 
         class BadProto(NSObject, protocols=[object()]):
             pass
 
+
+def test_class_bases_and_attrs_together():
+    """ObjCClass requires bases and attrs to be given together."""
     with pytest.raises(TypeError, match="arguments 2 and 3"):
         ObjCClass("NSObject", (NSObject,), None)
+
+
+def test_class_protocols_with_single_argument():
+    """ObjCClass rejects protocols when given a single argument."""
     with pytest.raises(ValueError, match="protocols kwarg"):
         ObjCClass("NSObject", protocols=[NSObjectProtocol])
 
-    monkeypatch.setattr(libobjc, "objc_allocateClassPair", lambda *args: None)
+
+def test_class_allocation_failure():
+    """A class allocation failure is reported."""
+    name = f"RubiconAllocRace_{uuid.uuid4().hex}"
+    encoded_name = name.encode()
+
+    class RegisteringBases:
+        def __iter__(self):
+            class_ptr = libobjc.objc_allocateClassPair(NSObject, encoded_name, 0)
+            libobjc.objc_registerClassPair(class_ptr)
+            return iter((NSObject,))
+
     with pytest.raises(RuntimeError, match="Class pair allocation failed"):
+        ObjCClass(name, RegisteringBases(), {})
 
-        class AllocFails(NSObject):
-            pass
 
-    monkeypatch.undo()
+def test_class_protocol_adoption_failure():
+    """A failed protocol adoption is reported."""
 
-    monkeypatch.setattr(libobjc, "class_addProtocol", lambda *args: False)
+    class DuplicateProtocols(list):
+        def count(self, value):
+            return 1
+
     with pytest.raises(RuntimeError, match="Failed to adopt protocol"):
 
-        class AdoptFails(NSObject, protocols=[NSObjectProtocol]):
+        class AdoptFails(
+            NSObject, protocols=DuplicateProtocols([NSObjectProtocol, NSObjectProtocol])
+        ):
             pass
 
 

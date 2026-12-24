@@ -1330,7 +1330,7 @@ class ObjCClass(ObjCInstance, type):
 
         # Create the ObjC class description
         ptr = libobjc.objc_allocateClassPair(superclass, name, 0)
-        if ptr is None:
+        if ptr.value is None:
             raise RuntimeError("Class pair allocation failed")
 
         # Adopt all the protocols.
@@ -2003,7 +2003,7 @@ class ObjCProtocol(ObjCInstance):
 
             # Allocate the protocol object.
             ptr = libobjc.objc_allocateProtocol(name)
-            if ptr is None:
+            if ptr.value is None:
                 raise RuntimeError("Protocol allocation failed")
 
             # Adopt all the protocols.
