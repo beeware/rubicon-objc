@@ -17,10 +17,18 @@ from rubicon.objc import (
     NSObject,
     ObjCClass,
     ObjCInstance,
+    ns_from_py,
+    objc_classmethod,
     py_from_ns,
     types,
 )
-from rubicon.objc.api import get_method_family
+from rubicon.objc.api import (
+    NSData,
+    NSNumber,
+    ObjCBoundMethod,
+    get_method_family,
+)
+from rubicon.objc.runtime import Class, objc_id
 
 from .conftest import (
     OSX_VERSION,
@@ -356,3 +364,99 @@ def test_no_convert_return():
 )
 def test_get_method_family(method_name, method_family):
     assert get_method_family(method_name) == method_family
+
+
+def test_convert_args_disabled():
+    """convert_args=False skips argument conversion."""
+
+    class MyEnum(Enum):
+        value1 = 41
+
+    example = ObjCClass("Example").alloc().init()
+    example.mutateIntFieldWithValue_(MyEnum.value1)
+    assert example.accessIntField() == MyEnum.value1.value
+
+    with pytest.raises(ArgumentError):
+        example.mutateIntFieldWithValue_(MyEnum.value1, convert_args=False)
+    assert example.accessIntField() == MyEnum.value1.value
+
+
+def test_bound_method_class():
+    """A raw Class pointer is stored as an objc_id."""
+    method = NSObject._cache_method("alloc")
+    bound = ObjCBoundMethod(method, cast(NSObject.ptr, Class))
+    assert type(bound.receiver) is objc_id
+
+
+def test_classmethod_results():
+    """Class methods convert object and void-pointer results."""
+
+    class Returns(NSObject):
+        @objc_classmethod
+        def makeObject(cls) -> ObjCInstance:
+            return NSObject.alloc().init()
+
+        @objc_classmethod
+        def makeNil(cls) -> ObjCInstance:
+            return None
+
+        @objc_classmethod
+        def makePtr(cls) -> c_void_p:
+            return c_void_p(5)
+
+    assert isinstance(Returns.makeObject(), ObjCInstance)
+    assert Returns.makeNil() is None
+    assert Returns.makePtr().value == 5
+
+
+def test_py_from_ns_passthrough():
+    """py_from_ns passes through Python values and wraps raw pointers."""
+    assert py_from_ns("plain") == "plain"
+    assert isinstance(py_from_ns(NSObject.alloc().init().ptr), ObjCInstance)
+
+
+def test_py_from_ns_unsigned_number():
+    """py_from_ns converts unsigned NSNumber values without overflow."""
+    number = NSNumber.numberWithUnsignedLongLong_(2**64 - 1)
+    assert py_from_ns(number) == 2**64 - 1
+
+
+def test_py_from_ns_bool_number():
+    """py_from_ns converts a B-encoded NSNumber using boolValue."""
+    assert py_from_ns(ObjCClass("Example").customBoolNumber()) is True
+
+
+def test_py_from_ns_unsupported_number():
+    """py_from_ns rejects NSNumber objects with an unsupported type."""
+    with pytest.raises(TypeError, match="unsupported type"):
+        py_from_ns(ObjCClass("Example").unsupportedNumber())
+
+
+def test_py_from_ns_data():
+    """py_from_ns converts NSData to bytes."""
+    assert py_from_ns(NSData.dataWithBytes(b"ab", length=2)) == b"ab"
+
+
+def test_ns_from_py_enum():
+    """ns_from_py converts enum members to their underlying values."""
+
+    class Color(Enum):
+        RED = "red"
+
+    assert str(ns_from_py(Color.RED)) == "red"
+
+
+def test_ns_from_py_bytes():
+    """ns_from_py converts bytes to NSData."""
+    assert py_from_ns(ns_from_py(b"xyz")) == b"xyz"
+
+
+def test_ns_from_py_float():
+    """ns_from_py converts floats to NSNumber."""
+    assert py_from_ns(ns_from_py(1.25)) == pytest.approx(1.25)
+
+
+def test_ns_from_py_unsupported():
+    """ns_from_py rejects unsupported Python objects."""
+    with pytest.raises(TypeError, match="Don't know how to convert"):
+        ns_from_py(object())

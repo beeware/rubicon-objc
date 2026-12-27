@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import gc
+import weakref
 from ctypes import Structure, c_float, c_int, c_void_p
 
 import pytest
 
 from rubicon.objc import NSObject, ObjCBlock, ObjCClass, objc_method
-from rubicon.objc.api import Block
-from rubicon.objc.runtime import objc_block
+from rubicon.objc import api as api_module
+from rubicon.objc.api import AUTO, Block
+from rubicon.objc.runtime import autoreleasepool, objc_block
 
 
 def test_block_property_ctypes():
@@ -235,3 +238,104 @@ def test_block_bound_method():
 
     returned_two_args_block = instance.roundTrip(two_args_block)
     assert returned_two_args_block(12, 34) == 46
+
+
+def test_nil_block():
+    """A None block argument is passed through as nil."""
+
+    class TakesBlock(NSObject):
+        @objc_method
+        def takeBlock_(self, block: objc_block) -> c_int:
+            return 0 if block is None else 1
+
+    assert TakesBlock.alloc().init().takeBlock_(None) == 0
+
+
+def test_objc_block():
+    """ObjCBlock reports its signature and rejects AUTO without one."""
+    block = ObjCClass("BlockPropertyExample").alloc().init().blockProperty
+    text = repr(ObjCBlock(block, c_int, c_int, c_int))
+    assert text.startswith("<ObjCBlock@")
+    assert "has_signature" in text
+
+    with pytest.raises(ValueError, match="argtypes with restype AUTO"):
+        ObjCBlock(block, AUTO, c_int)
+
+    helper = Block(lambda value: value, c_int, c_int)
+    assert "has_helpers" in repr(ObjCBlock(helper.block, c_int, c_int))
+
+
+def test_objc_block_without_signature():
+    """A block without a signature requires explicit types and has no helpers."""
+    block = ObjCClass("NoSignatureBlockExample").alloc().init().noSignatureBlock()
+    raw = block.ptr
+    with pytest.raises(ValueError, match="without signatures"):
+        ObjCBlock(raw)
+    assert "has_helpers" not in repr(ObjCBlock(raw, c_int, c_int))
+    assert ObjCBlock(raw, c_int, c_int)(41) == 42
+
+
+def test_block_requires_callable():
+    """Block rejects non-callable objects."""
+    with pytest.raises(TypeError, match="must be callable"):
+        Block(object())
+
+
+def test_block_requires_restype():
+    """Block rejects a NOTHING restype."""
+    with pytest.raises(ValueError, match="without a restype"):
+        Block(lambda value: value, api_module.NOTHING, c_int)
+
+
+def test_block_requires_signature_information():
+    """Block rejects callables whose signature cannot be inspected."""
+
+    class Uninspectable:
+        def __call__(self):
+            return None
+
+        @property
+        def __signature__(self):
+            raise ValueError("unavailable")
+
+    with pytest.raises(ValueError, match="signature information"):
+        Block(Uninspectable())
+
+
+def test_block_property_copy_and_dispose():
+    """A copy property keeps a Block and its closure alive until it is released."""
+    instance = ObjCClass("BlockPropertyExample").alloc().init()
+
+    class Sentinel:
+        pass
+
+    def make_block(offset):
+        sentinel = Sentinel()
+        sentinel_ref = weakref.ref(sentinel)
+
+        def add(value, other):
+            assert sentinel is not None
+            return value + other + offset
+
+        return Block(add, c_int, c_int, c_int), sentinel_ref
+
+    with autoreleasepool():
+        block, old_ref = make_block(1)
+        instance.blockProperty = block
+        del block
+        gc.collect()
+        assert old_ref() is not None
+        assert ObjCBlock(instance.blockProperty, c_int, c_int, c_int)(1, 2) == 4
+
+    replacement, new_ref = make_block(2)
+    instance.blockProperty = replacement
+    del replacement
+    gc.collect()
+    assert old_ref() is None
+    assert new_ref() is not None
+    with autoreleasepool():
+        assert ObjCBlock(instance.blockProperty, c_int, c_int, c_int)(1, 2) == 5
+
+    instance.blockProperty = None
+    gc.collect()
+    assert new_ref() is None

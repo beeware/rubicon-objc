@@ -13,6 +13,9 @@ from rubicon.objc import (
     ObjCClass,
     at,
 )
+from rubicon.objc import (
+    api as api_module,
+)
 
 
 def test_no_args():
@@ -96,3 +99,24 @@ def test_with_override():
     # The base class implementation can still be found an invoked.
     obj.method(2)
     assert obj.baseIntField == 2
+
+
+def test_partial_method_missing_first_arg():
+    """Partial methods reject keyword arguments without a positional argument."""
+    Example = ObjCClass("Example")
+    with pytest.raises(TypeError, match="Missing first"):
+        Example.overloaded(extraArg=1)
+
+
+def test_partial_method_missing_colon():
+    """A selector that requires an argument cannot be invoked without one."""
+    example = ObjCClass("Example").alloc().init()
+    with pytest.raises(ValueError, match="Invalid selector mutateIntFieldWithValue"):
+        example.mutateIntFieldWithValue()
+
+
+def test_partial_method_cold_cache():
+    """A partial method populates its cache after an uncached lookup."""
+    Example = ObjCClass("Example")
+    partial = api_module.ObjCPartialMethod("overloaded")
+    assert partial(Example, 12, extraArg=34) == 46

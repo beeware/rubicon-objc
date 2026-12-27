@@ -589,10 +589,7 @@ class objc_property:
             # attribute and is not a structure or union, assume that it is a
             # primitive and unbox it.
             if not isinstance(value, (Structure, Union)):
-                try:
-                    value = value.value
-                except AttributeError:
-                    pass
+                value = value.value
 
             if self.weak and self._is_py_object:
                 # Unpack the Python weakref.
@@ -1333,7 +1330,7 @@ class ObjCClass(ObjCInstance, type):
 
         # Create the ObjC class description
         ptr = libobjc.objc_allocateClassPair(superclass, name, 0)
-        if ptr is None:
+        if ptr.value is None:
             raise RuntimeError("Class pair allocation failed")
 
         # Adopt all the protocols.
@@ -2006,7 +2003,7 @@ class ObjCProtocol(ObjCInstance):
 
             # Allocate the protocol object.
             ptr = libobjc.objc_allocateProtocol(name)
-            if ptr is None:
+            if ptr.value is None:
                 raise RuntimeError("Protocol allocation failed")
 
             # Adopt all the protocols.
@@ -2102,10 +2099,9 @@ except NameError:
         @objc_rawmethod
         def initWithObjectId_(self, cmd, address):
             self = send_message(self, "init", restype=objc_id, argtypes=[])
-            if self is not None:
-                pyo = cast(address, py_object)
-                _keep_alive_objects[(self.value, address.value)] = pyo.value
-                set_ivar(self, "wrapped_pointer", address)
+            pyo = cast(address, py_object)
+            _keep_alive_objects[(self.value, address.value)] = pyo.value
+            set_ivar(self, "wrapped_pointer", address)
             return self.value
 
         @objc_rawmethod

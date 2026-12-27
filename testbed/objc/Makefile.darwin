@@ -22,6 +22,8 @@ $(TESTS_DIR)/$(LIB_NAME): $(OBJ_FILES)
 clean:
 	$(RM) -r $(OUTPUT_DIR)
 
+$(OBJECTS_DIR)/NoSignatureBlock.m.o: OBJCFLAGS += -Xclang -fdisable-block-signature-string
+
 $(OBJECTS_DIR)/%.m.o: %.m $(HEADER_FILES)
 	@mkdir -p $(@D)
 	$(OBJCC) $(OBJCFLAGS) -c $< -o $@

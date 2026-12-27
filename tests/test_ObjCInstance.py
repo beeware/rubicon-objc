@@ -5,6 +5,7 @@ import sys
 import uuid
 import weakref
 from collections.abc import Callable
+from ctypes import c_void_p
 
 import pytest
 
@@ -15,10 +16,18 @@ from rubicon.objc import (
     ObjCInstance,
     ObjCMetaClass,
     ObjCProtocol,
+    ns_from_py,
     objc_method,
     objc_property,
 )
-from rubicon.objc.runtime import autoreleasepool, libobjc
+from rubicon.objc import api as api_module
+from rubicon.objc.runtime import (
+    autoreleasepool,
+    libobjc,
+    objc_id,
+    send_message,
+    set_ivar,
+)
 
 from .conftest import (
     NSImage,
@@ -399,3 +408,105 @@ def test_polymorphic_constructor():
     # Protected constructors can't be invoked
     with pytest.raises(AttributeError):
         Example.alloc().initWithString_("Hello")
+
+
+def test_void_pointer():
+    """A c_void_p is cast before it is wrapped."""
+    obj = NSObject.alloc().init()
+    assert ObjCInstance(c_void_p(obj.ptr.value)) is obj
+
+
+def test_class_pointer_uncached():
+    """An uncached class pointer becomes an ObjCClass."""
+    class_ptr = libobjc.objc_getClass(b"NSProxy")
+    assert isinstance(ObjCInstance(class_ptr), ObjCClass)
+
+
+def test_del_during_shutdown():
+    """__del__ ignores a missing send_message."""
+    obj = NSObject.alloc().init()
+    original = api_module.send_message
+    api_module.send_message = None
+    try:
+        obj.__del__()
+    finally:
+        api_module.send_message = original
+
+
+def test_debug_description_fallback():
+    """str falls back to debugDescription when description is nil."""
+
+    class NoDescription(NSObject):
+        @objc_method
+        def description(self) -> ObjCInstance:
+            return None
+
+        @objc_method
+        def debugDescription(self) -> ObjCInstance:
+            return ns_from_py("debug-text")
+
+    assert str(NoDescription.alloc().init()) == "debug-text"
+
+
+def test_dict_attribute_deletion():
+    """Attributes in __dict__ can be deleted; missing ones raise AttributeError."""
+    obj = NSObject.alloc().init()
+    assert "ptr" in obj.__dict__
+    del obj.ptr
+    assert "ptr" not in obj.__dict__
+    with pytest.raises(AttributeError):
+        del obj.missing_attr
+
+
+def test_wrapped_pyobject_dealloc_without_pointer():
+    """A WrappedPyObject with no wrapped pointer deallocates cleanly."""
+    wrapped_class = ObjCClass("WrappedPyObject")
+
+    with autoreleasepool():
+        wrapper = wrapped_class.alloc().init()
+        del wrapper
+        gc.collect()
+
+
+def test_wrapped_pyobject_finalize_without_pointer():
+    """A WrappedPyObject with no wrapped pointer finalizes cleanly."""
+    wrapped_class = ObjCClass("WrappedPyObject")
+
+    with autoreleasepool():
+        wrapper = wrapped_class.alloc().init()
+        wrapper.finalize()
+        del wrapper
+        gc.collect()
+
+
+def test_wrapped_pyobject_finalize_releases_python_object():
+    """Finalizing a WrappedPyObject releases the Python object it keeps alive."""
+    wrapped_class = ObjCClass("WrappedPyObject")
+
+    class Value:
+        pass
+
+    with autoreleasepool():
+        value = Value()
+        value_ref = weakref.ref(value)
+
+        wrapper = wrapped_class.alloc()
+        send_message(
+            wrapper,
+            "initWithObjectId:",
+            id(value),
+            restype=objc_id,
+            argtypes=[objc_id],
+        )
+        del value
+        gc.collect()
+        assert value_ref() is not None
+
+        wrapper.finalize()
+        gc.collect()
+        assert value_ref() is None
+
+        # Prevent dealloc from trying to remove the already-removed entry.
+        set_ivar(wrapper, "wrapped_pointer", c_void_p())
+        del wrapper
+        gc.collect()
