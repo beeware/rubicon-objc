@@ -7,6 +7,7 @@ import sys
 import threading
 import warnings
 from asyncio import events
+from unittest.mock import patch
 
 import pytest
 
@@ -193,6 +194,57 @@ def test_close_cancels_timers(loop):
 
     assert handle._cancelled
     assert not loop._timers
+
+
+def test_fired_timer_releases_native_reference(loop):
+    """A one-shot timer releases the reference returned by CFRunLoopTimerCreate."""
+    handle = loop.call_soon(loop.stop)
+    timer = handle._timer
+
+    with patch.object(libcf, "CFRelease", wraps=libcf.CFRelease) as release:
+        loop.run_forever()
+
+    assert handle._timer is None
+    assert sum(call.args[0] == timer for call in release.call_args_list) == 1
+
+
+def test_raising_timer_releases_native_reference(loop):
+    """A timer releases its native reference even if its callback raises."""
+    error = RuntimeError("timer callback failed")
+
+    def callback():
+        loop.stop()
+        raise error
+
+    handle = loop.call_soon(callback)
+    timer = handle._timer
+    assert handle in loop._timers
+
+    # ctypes reports callback exceptions via sys.unraisablehook.
+    with (
+        patch.object(sys, "unraisablehook") as hook,
+        patch.object(libcf, "CFRelease", wraps=libcf.CFRelease) as release,
+    ):
+        loop.run_forever()
+
+    assert hook.call_count == 1
+    assert hook.call_args.args[0].exc_value is error
+    assert handle._timer is None
+    assert handle not in loop._timers
+    assert sum(call.args[0] == timer for call in release.call_args_list) == 1
+
+
+def test_cancelled_timer_releases_native_reference(loop):
+    """Cancelling a timer removes it from the run loop and releases it once."""
+    handle = loop.call_later(60, lambda: None)
+    timer = handle._timer
+
+    with patch.object(libcf, "CFRelease", wraps=libcf.CFRelease) as release:
+        handle.cancel()
+        handle.cancel()
+
+    assert handle._timer is None
+    assert sum(call.args[0] == timer for call in release.call_args_list) == 1
 
 
 def test_close_cancels_accept_futures(loop):
